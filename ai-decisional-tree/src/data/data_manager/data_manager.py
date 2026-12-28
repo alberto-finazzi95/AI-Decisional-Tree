@@ -14,6 +14,7 @@ import src.config_parser as cp
 import src.data.common as dcm
 import src.data.data_analyzer as da
 import src.data.data_loader as dl
+import src.data.data_manager.data_structures as dmds
 import src.data.data_manager.exceptions as ex
 import src.data.data_plotter as dp
 import src.data.data_toolkit as dt
@@ -344,7 +345,11 @@ class DataManager:
         # Finally clean the object
         self._volume_manager.clean()
 
-    def train_voxel_segmenter(self, batch_size: int = 65_536, epochs: int = 1) -> dict[str, object]:
+    def train_voxel_segmenter(
+        self,
+        batch_size: int,
+        epochs: int,
+    ) -> dmds.VoxelSegmenterRunResult:
         """
         @brief Train the voxel segmenter on train Parquets and evaluate it on validation Parquets.
         @param batch_size: Maximum number of voxel records loaded at once.
@@ -379,7 +384,11 @@ class DataManager:
         print(
             f"[Segmenter] training: {training_results}; validation: {validation_results}; model saved to: {model_path}"
         )
-        return {"training": training_results, "validation": validation_results, "model_path": str(model_path)}
+        return dmds.VoxelSegmenterRunResult(
+            training=training_results,
+            validation=validation_results,
+            model_path=str(model_path),
+        )
 
     def load_voxel_segmenter(self, model_path: str | Path | None = None) -> clf.VoxelSegmenter:
         """

@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-import src.classifier.voxel_segmenter.data_structures.voxel_result_base as vrb
-import src.classifier.voxel_segmenter.data_structures.voxel_validation_result_key as vvrk
+import src.classifier.voxel_segmenter.data_structures.voxel_result.voxel_result_base as vrb
+import src.classifier.voxel_segmenter.data_structures.voxel_result.voxel_validation_result_key as vvrk
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-import src.classifier.voxel_segmenter.data_structures.voxel_result_base as vrb
+import src.classifier.voxel_segmenter.data_structures.voxel_result.voxel_result_base as vrb
 
 
 @dataclass(frozen=True)

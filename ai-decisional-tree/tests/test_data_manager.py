@@ -168,11 +168,19 @@ class DataManagerTests(unittest.TestCase):
                     result = self.manager.train_voxel_segmenter(batch_size=8, epochs=2)
             self.assertTrue((Path(temp_dir) / "models" / "voxel_segmenter_validation.json").is_file())
 
-        self.assertEqual(result["training"], clf.VoxelTrainingResult(10, {}, ()))
-        self.assertEqual(result["validation"], segmenter.evaluate.return_value)
+        self.assertEqual(result.training, clf.VoxelTrainingResult(10, {}, ()))
+        self.assertEqual(result.validation, segmenter.evaluate.return_value)
         self.assertEqual(segmenter.fit.call_args.kwargs["epochs"], 2)
         self.assertEqual(segmenter.evaluate.call_count, 1)
-        self.assertTrue(result["model_path"].endswith("voxel_segmenter.joblib"))
+        self.assertTrue(result.model_path.endswith("voxel_segmenter.joblib"))
+        self.assertEqual(
+            result.to_dict(),
+            {
+                "training": clf.VoxelTrainingResult(10, {}, ()).to_dict(),
+                "validation": segmenter.evaluate.return_value.to_dict(),
+                "model_path": result.model_path,
+            },
+        )
 
     def test_predict_volume_builds_features_without_mask_and_cleans_state(self):
         """Verify image-only inference does not require or emit ground-truth labels."""
