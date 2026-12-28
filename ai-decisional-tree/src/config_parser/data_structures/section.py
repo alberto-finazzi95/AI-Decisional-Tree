@@ -13,3 +13,4 @@ class Section(StrEnum):
     DATASET = "Dataset"
     PHASES = "Phases"
     STORAGE = "Storing data"
+    VOXEL_SEGMENTER = "Voxel segmenter"

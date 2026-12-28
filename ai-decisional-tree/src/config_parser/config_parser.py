@@ -53,6 +53,17 @@ class ConfigParser(cpb.ConfigParserBase):
         return self.get_boolean(ds.Section.PHASES, ds.Option.IMPORT_DATA)
 
     @property
+    def train_voxel_segmenter(self) -> bool:
+        """
+        @brief Return whether voxel segmenter training is enabled in the configuration.
+        @return: The bool produced by this operation.
+        @throws NoSectionError: When the phases section is missing.
+        @throws NoOptionError: When the train-voxel-segmenter option is missing.
+        @throws ConfigError: When the value cannot be read or converted.
+        """
+        return self.get_boolean(ds.Section.PHASES, ds.Option.TRAIN_VOXEL_SEGMENTER)
+
+    @property
     def save_img(self) -> bool:
         """
         @brief Return whether raw TAC images should be saved.
@@ -95,3 +106,25 @@ class ConfigParser(cpb.ConfigParserBase):
         @throws ConfigError: When the value cannot be read or converted.
         """
         return self.get_boolean(ds.Section.STORAGE, ds.Option.SAVE_VIDEO_FILT)
+
+    @property
+    def voxel_batch_size(self) -> int:
+        """
+        @brief Return the configured voxel batch size.
+        @return: The int produced by this operation.
+        @throws NoSectionError: When the voxel segmenter section is missing.
+        @throws NoOptionError: When the batch size option is missing.
+        @throws ConfigError: When the value cannot be read or converted.
+        """
+        return self.get_int(ds.Section.VOXEL_SEGMENTER, ds.Option.BATCH_SIZE)
+
+    @property
+    def voxel_epochs(self) -> int:
+        """
+        @brief Return the configured number of epochs for voxel segmenter training.
+        @return: The int produced by this operation.
+        @throws NoSectionError: When the voxel segmenter section is missing.
+        @throws NoOptionError: When the epochs option is missing.
+        @throws ConfigError: When the value cannot be read or converted.
+        """
+        return self.get_int(ds.Section.VOXEL_SEGMENTER, ds.Option.EPOCHS)

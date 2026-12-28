@@ -2,8 +2,8 @@ import unittest
 
 import numpy as np
 import pandas as pd
+import src.common.data_structures as ds
 import src.volume_manager as vm
-import src.volume_manager.data_structures as ds
 
 
 class VolumeManagerTests(unittest.TestCase):
@@ -42,12 +42,32 @@ class VolumeManagerTests(unittest.TestCase):
         records = self.manager.records
 
         self.assertEqual(len(records), 1)
-        self.assertEqual(records.loc[0, ds.ParamEnum.META_NORM], np.float32(1 / 3))
-        self.assertEqual(records.loc[0, ds.ParamEnum.TARGET], 2)
+        self.assertEqual(records.loc[0, ds.ParamName.META_X], 1)
+        self.assertEqual(records.loc[0, ds.ParamName.META_Y], 1)
+        self.assertEqual(records.loc[0, ds.ParamName.META_Z], 1)
+        self.assertEqual(records.loc[0, ds.ParamName.META_NORM], np.float32(1 / 3))
+        self.assertEqual(records.loc[0, ds.ParamName.TARGET], 2)
         self.assertEqual(records.loc[0, self.CENTER_NEIGHBORHOOD_COLUMN], 9)
         self.assertEqual(records.loc[0, "pixel_x_1_y_0_z_0"], 0)
-        self.assertIn(ds.ParamEnum.STAT_MEAN_3D, records.columns)
-        self.assertIn(ds.ParamEnum.STAT_MEAN_STD, records.columns)
+        self.assertIn(ds.ParamName.STAT_MEAN_3D, records.columns)
+        self.assertIn(ds.ParamName.STAT_MEAN_STD, records.columns)
+
+    def test_build_without_target_extracts_image_features_and_coordinates(self):
+        """Check inference records can be built without providing segmentation labels."""
+        image = np.zeros((3, 3, 3), dtype=np.float32)
+        image[1, 1, 1] = 9
+        for image_slice in image:
+            self.manager.add_img(image_slice)
+
+        self.manager.build(include_target=False)
+        records = self.manager.records
+
+        self.assertEqual(len(records), 1)
+        self.assertNotIn(ds.ParamName.TARGET, records.columns)
+        self.assertEqual(records.loc[0, ds.ParamName.META_X], 1)
+        self.assertEqual(records.loc[0, ds.ParamName.META_Y], 1)
+        self.assertEqual(records.loc[0, ds.ParamName.META_Z], 1)
+        self.assertEqual(records.loc[0, self.CENTER_NEIGHBORHOOD_COLUMN], 9)
 
     def test_voxel_is_retained_when_only_adjacent_slice_is_nonzero(self):
         """Ensure a voxel is retained when image activity is in an adjacent slice."""
@@ -62,7 +82,7 @@ class VolumeManagerTests(unittest.TestCase):
         self.manager.build()
 
         self.assertEqual(len(self.manager.records), 1)
-        self.assertEqual(self.manager.records.loc[0, ds.ParamEnum.TARGET], 1)
+        self.assertEqual(self.manager.records.loc[0, ds.ParamName.TARGET], 1)
 
     def test_empty_volume_records_have_expected_schema(self):
         """Verify an all-zero volume produces no records but retains output columns."""
@@ -72,7 +92,10 @@ class VolumeManagerTests(unittest.TestCase):
         self.manager.build()
 
         self.assertTrue(self.manager.records.empty)
-        self.assertIn(ds.ParamEnum.TARGET, self.manager.records.columns)
+        self.assertIn(ds.ParamName.META_X, self.manager.records.columns)
+        self.assertIn(ds.ParamName.META_Y, self.manager.records.columns)
+        self.assertIn(ds.ParamName.META_Z, self.manager.records.columns)
+        self.assertIn(ds.ParamName.TARGET, self.manager.records.columns)
         self.assertIn(self.CENTER_NEIGHBORHOOD_COLUMN, self.manager.records.columns)
 
     def test_local_mean_and_standard_deviation_for_constant_volume(self):

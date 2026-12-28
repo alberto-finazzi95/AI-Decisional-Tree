@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -267,3 +268,38 @@ class DataLoaderTests(unittest.TestCase):
             compression="snappy",
             index=False,
         )
+
+    def test_iter_volume_batches_reads_parquet_in_bounded_batches(self):
+        """Verify Parquet voxels stream as patient-tagged batches with spatial columns."""
+        frame = pd.DataFrame(
+            {
+                "metadata_x": [1, 2, 3],
+                "metadata_y": [1, 2, 3],
+                "metadata_z": [1, 2, 3],
+                "pixel_x_0_y_0_z_0": [0.1, 0.2, 0.3],
+                "target_class": [0, 1, 0],
+            }
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            volumes_folder = Path(temp_dir) / "train" / "volumes"
+            volumes_folder.mkdir(parents=True)
+            frame.to_parquet(volumes_folder / f"vol_{self.TRAIN_STUDY}_tabular.parquet", index=False)
+            self.loader._SUMMARIES = {dcm.DatasetType.TRAIN: pd.DataFrame({dcm.Feature.NAME: [self.TRAIN_STUDY]})}
+            with patch.object(self.loader, "get_volumes_folder", return_value=str(volumes_folder)):
+                batches = list(self.loader.iter_volume_batches(dcm.DatasetType.TRAIN, batch_size=2))
+
+        self.assertEqual([patient_id for patient_id, _ in batches], [self.TRAIN_STUDY, self.TRAIN_STUDY])
+        self.assertEqual([len(batch) for _, batch in batches], [2, 1])
+        pd.testing.assert_frame_equal(pd.concat([batch for _, batch in batches], ignore_index=True), frame)
+
+    def test_iter_volume_batches_requires_regenerated_coordinate_exports(self):
+        """Fail with a clear message if source Parquets predate voxel-coordinate columns."""
+        frame = pd.DataFrame({"pixel_feature": [0.1], "target_class": [1]})
+        with tempfile.TemporaryDirectory() as temp_dir:
+            volumes_folder = Path(temp_dir) / "train" / "volumes"
+            volumes_folder.mkdir(parents=True)
+            frame.to_parquet(volumes_folder / f"vol_{self.TRAIN_STUDY}_tabular.parquet", index=False)
+            self.loader._SUMMARIES = {dcm.DatasetType.TRAIN: pd.DataFrame({dcm.Feature.NAME: [self.TRAIN_STUDY]})}
+            with patch.object(self.loader, "get_volumes_folder", return_value=str(volumes_folder)):
+                with self.assertRaisesRegex(ValueError, "regenerate volume exports"):
+                    list(self.loader.iter_volume_batches(dcm.DatasetType.TRAIN, batch_size=2))

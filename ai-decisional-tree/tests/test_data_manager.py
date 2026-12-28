@@ -1,10 +1,13 @@
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 import pandas as pd
+import src.classifier as clf
 import src.common as cm
 import src.data.common as dcm
 import src.data.data_manager.data_manager as dm
@@ -140,6 +143,51 @@ class DataManagerTests(unittest.TestCase):
         volume_manager.build.assert_called_once_with()
         self.data_loader.store_volume.assert_called_once_with(records, self.STUDY_PATH, dcm.DatasetType.TRAIN)
         volume_manager.clean.assert_called_once_with()
+
+    def test_train_voxel_segmenter_reads_train_and_validation_and_saves_artifacts(self):
+        """Verify DataManager coordinates segmenter fitting, validation, and persistence."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            segmenter = Mock()
+            segmenter.fit.return_value = clf.VoxelTrainingResult(10, {}, ())
+            segmenter.evaluate.return_value = clf.VoxelValidationResult(
+                voxel_rows=4,
+                classes=("0", "1"),
+                confusion_matrix=((1, 1), (0, 2)),
+            )
+            segmenter.save.side_effect = lambda path: Path(path)
+            model_directory = Path(temp_dir) / "models"
+            self.manager._model_folder = str(model_directory)
+            self.manager._voxel_segmenter_path = str(model_directory / cm.FileName.VOXEL_SEGMENTER)
+            self.manager._voxel_segmenter_validation_path = model_directory / cm.FileName.VOXEL_SEGMENTER_VALIDATION
+            with patch.object(dm.clf, "VoxelSegmenter", return_value=segmenter):
+                with patch.object(
+                    self.folder_manager,
+                    "create_folder",
+                    side_effect=lambda _folder: model_directory.mkdir(parents=True, exist_ok=True),
+                ):
+                    result = self.manager.train_voxel_segmenter(batch_size=8, epochs=2)
+            self.assertTrue((Path(temp_dir) / "models" / "voxel_segmenter_validation.json").is_file())
+
+        self.assertEqual(result["training"], clf.VoxelTrainingResult(10, {}, ()))
+        self.assertEqual(result["validation"], segmenter.evaluate.return_value)
+        self.assertEqual(segmenter.fit.call_args.kwargs["epochs"], 2)
+        self.assertEqual(segmenter.evaluate.call_count, 1)
+        self.assertTrue(result["model_path"].endswith("voxel_segmenter.joblib"))
+
+    def test_predict_volume_builds_features_without_mask_and_cleans_state(self):
+        """Verify image-only inference does not require or emit ground-truth labels."""
+        segmenter = Mock()
+        segmenter.predict_records.side_effect = lambda records: records.assign(predicted_class=1)
+        self.manager._voxel_segmenter = segmenter
+        image = np.zeros((3, 3, 3), dtype=np.float32)
+        image[1, 1, 1] = 9
+
+        predictions = self.manager.predict_volume(list(image))
+
+        self.assertEqual(len(predictions), 1)
+        self.assertNotIn("target_class", predictions.columns)
+        self.assertEqual(predictions.loc[0, "predicted_class"], 1)
+        self.assertEqual(self.manager._volume_manager.num_slices, 0)
 
     def test_get_patient_image_path_raises_for_missing_frame_folder(self):
         """Verify resolving a nonexistent frame folder raises the filesystem error."""

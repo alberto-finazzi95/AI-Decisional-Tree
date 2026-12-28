@@ -2,6 +2,8 @@
 @brief Provide shared filesystem and image-loading support for data components.
 """
 
+from pathlib import Path
+
 import numpy as np
 
 import src.common as cm
@@ -41,13 +43,16 @@ class BaseData:
         """
         @brief Resolve the configured dataset output, extraction, and dataset paths.
         """
+        # Resolve the dataset output folder path and the dataset extraction folder path
         self._dataset_output_folder_name: str = self._config_parser.dataset_output_path
+        self._dataset_output_folder_name_path: Path = Path(self._config_parser.dataset_output_path)
+        # Resolve the dataset extraction folder path
         self._dataset_extract_path: str = self._folder_manager.get_folder_path(
-            folder_name=self._config_parser.dataset_output_path,
+            folder_name=self._dataset_output_folder_name_path,
             str_format=True,
         )
         dataset_name: str = self._folder_manager.compose_folders(
-            self._config_parser.dataset_output_path,
+            self._dataset_output_folder_name_path,
             cm.FolderName.DATASET,
             str_format=True,
         )
@@ -55,16 +60,57 @@ class BaseData:
             folder_name=dataset_name,
             str_format=True,
         )
+        self._model_folder: str = self._folder_manager.get_folder_path(
+            folder_name=self._dataset_output_folder_name_path / cm.FolderName.MODELS,
+            str_format=True,
+        )
 
     def _set_files(self):
         """
         @brief Resolve the path to the dataset summary CSV file.
         """
+        # Resolve the path to the dataset summary CSV file
         self._summary_csv_path: str = self._folder_manager.get_file_path(
             file_name=cm.FileName.SUMMARY_CSV,
             folder_name=self._dataset_folder,
             str_format=True,
         )
+        # Resolve the path to the voxel segmenter model file
+        self._voxel_segmenter_path: str = self._folder_manager.get_file_path(
+            file_name=cm.FileName.VOXEL_SEGMENTER,
+            folder_name=self._model_folder,
+            str_format=True,
+        )
+        # Resolve the path to the voxel segmenter validation metrics file
+        self._voxel_segmenter_validation_path: Path = self._folder_manager.get_file_path(
+            file_name=cm.FileName.VOXEL_SEGMENTER_VALIDATION,
+            folder_name=self._model_folder,
+            str_format=False,
+        )
+
+    @property
+    def model_folder(self) -> str:
+        """
+        @brief Return the path to the model folder.
+        @return: The str produced by this operation.
+        """
+        return self._model_folder
+
+    @property
+    def voxel_segmenter_path(self) -> str:
+        """
+        @brief Return the path to the voxel segmenter model file.
+        @return: The str produced by this operation.
+        """
+        return self._voxel_segmenter_path
+
+    @property
+    def voxel_segmenter_validation_path(self) -> Path:
+        """
+        @brief Return the path to the voxel segmenter validation metrics file.
+        @return: The Path produced by this operation.
+        """
+        return self._voxel_segmenter_validation_path
 
     def folder_exists(self, folder_path: str) -> bool:
         """

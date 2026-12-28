@@ -2,10 +2,13 @@
 @brief Coordinate dataset access, TAC creation, image export, and volume export.
 """
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+import src.classifier as clf
 import src.common as cm
 import src.config_parser as cp
 import src.data.common as dcm
@@ -72,8 +75,11 @@ class DataManager:
         self._data_plotter: dp.DataPlotter = self._data_toolkit.data_plotter
         self._data_analyzer: da.DataAnalyzer = self._data_toolkit.data_analyzer
 
+        # Set folders
+        self._set_folders()
         # Define the Volume Manager to create the data for the 3D tac
         self._volume_manager: vm.VolumeManager = vm.VolumeManager()
+        self._voxel_segmenter: clf.VoxelSegmenter | None = None
 
         # Get initial flags
         self._set_flags()
@@ -112,6 +118,17 @@ class DataManager:
         @param value: Dataset split to activate.
         """
         self._state = value
+
+    def _set_folders(self):
+        """
+        @brief Configure the folder paths used for model and volume storage.
+
+        Set up the folder paths for storing trained models and volume exports
+        based on the configured dataset output path.
+        """
+        self._model_folder: str = self._data_loader.model_folder
+        self._voxel_segmenter_path: str = self._data_loader.voxel_segmenter_path
+        self._voxel_segmenter_validation_path: Path = self._data_loader.voxel_segmenter_validation_path
 
     def _set_flags(self):
         """
@@ -326,6 +343,84 @@ class DataManager:
         self._data_loader.store_volume(df, patient_id, self._state)
         # Finally clean the object
         self._volume_manager.clean()
+
+    def train_voxel_segmenter(self, batch_size: int = 65_536, epochs: int = 1) -> dict[str, object]:
+        """
+        @brief Train the voxel segmenter on train Parquets and evaluate it on validation Parquets.
+        @param batch_size: Maximum number of voxel records loaded at once.
+        @param epochs: Number of passes over the training Parquets.
+        @return: Validation metrics and the saved model path.
+        """
+        # Initialize the voxel segmenter
+        self._voxel_segmenter = clf.VoxelSegmenter()
+        # Create the voxel batch factories for training and validation
+        train_batches = clf.VoxelBatchFactory(
+            lambda: self._data_loader.iter_volume_batches(dcm.DatasetType.TRAIN, batch_size)
+        )
+        validation_batches = clf.VoxelBatchFactory(
+            lambda: self._data_loader.iter_volume_batches(dcm.DatasetType.VALIDATION, batch_size)
+        )
+        # Train the voxel segmenter and evaluate it on validation data
+        training_results: clf.VoxelTrainingResult = self._voxel_segmenter.fit(train_batches, epochs=epochs)
+        validation_results: clf.VoxelValidationResult = self._voxel_segmenter.evaluate(validation_batches)
+
+        # Save the trained model and validation metrics
+        self._folder_manager.create_folder(self._model_folder)
+
+        # Serialize the fitted scaler and classifier to the configured model file.
+        model_path: Path = self._voxel_segmenter.save(self._voxel_segmenter_path)
+
+        # Store validation metrics as readable JSON for later inspection.
+        self._voxel_segmenter_validation_path.write_text(
+            json.dumps(validation_results.to_dict(), indent=2), encoding="utf-8"
+        )
+
+        # Print one summary containing training, validation, and persistence results.
+        print(
+            f"[Segmenter] training: {training_results}; validation: {validation_results}; model saved to: {model_path}"
+        )
+        return {"training": training_results, "validation": validation_results, "model_path": str(model_path)}
+
+    def load_voxel_segmenter(self, model_path: str | Path | None = None) -> clf.VoxelSegmenter:
+        """
+        @brief Load the persisted voxel segmenter for inference.
+        @param model_path: Optional explicit model path.
+        @return: The loaded voxel segmenter.
+        """
+        # Load the persisted voxel segmenter for inference
+        if model_path is None:
+            model_path = self._folder_manager.get_file_path(
+                folder_name=self._model_folder,
+                file_name=cm.FileName.VOXEL_SEGMENTER,
+                str_format=False,
+            )
+        # Check if the model path exists before loading
+        self._voxel_segmenter = clf.VoxelSegmenter.load(model_path)
+        return self._voxel_segmenter
+
+    def predict_volume(
+        self,
+        image_slices: list[Any],
+        model_path: str | Path | None = None,
+    ) -> pd.DataFrame:
+        """
+        @brief Predict mask classes for the candidate voxels of an unlabeled CT volume.
+        @param image_slices: Image-only 2D slices ordered along the volume's Z axis.
+        @param model_path: Optional path to a previously trained segmenter.
+        @return: Voxel coordinates, image features, and predicted mask classes.
+        """
+        segmenter: clf.VoxelSegmenter = self._voxel_segmenter or self.load_voxel_segmenter(model_path)
+        try:
+            # Add each image slice to the volume manager and build the volume records
+            for image_slice in image_slices:
+                self._volume_manager.add_img(image_slice)
+            # Build the volume records without including target labels, then predict classes for each voxel
+            self._volume_manager.build(include_target=False)
+            # Predict the mask classes for the candidate voxels using the trained segmenter
+            return segmenter.predict_records(self._volume_manager.records)
+        finally:
+            # Clean the volume manager to free memory after prediction
+            self._volume_manager.clean()
 
     def _reset_vars(self):
         """

@@ -47,6 +47,7 @@ The project has recently been updated to improve the volume-processing pipeline 
 - Refactored the volume build pipeline to work with a DataFrame-based representation instead of per-voxel Python objects.
 - Optimized valid-voxel extraction with a vectorized NumPy/Numba mask-based approach that keeps only non-empty voxels and adjacent background boundary voxels.
 - Vectorized the 3x3x3 neighborhood extraction for the final tabular dataset, reducing Python-level overhead in the hot path.
+- Added integer voxel-index columns (`metadata_x`, `metadata_y`, `metadata_z`) to each Parquet record so predictions can be mapped back to voxel positions. These are array indices, not physical coordinates; DICOM spacing/orientation must be applied separately for physical measurements.
 - Volume exports are now stored in the project output folders as parquet files, ready for downstream analysis and model training.
 
 ## Requirements and setup
@@ -83,6 +84,19 @@ validates the summary and split folders; its loader uses KaggleHub to download
 the configured dataset when needed. The pipeline now also creates tabular volume
 exports in parquet format for each patient and stores them under the configured
 volume folders.
+
+To train the voxel segmenter from existing Parquet exports and evaluate it on
+the validation split, run:
+
+```powershell
+python .\ai-decisional-tree\__main__.py --train-segmenter
+```
+
+Parquet records are streamed in batches (default 65,536 rows); `--batch-size`
+and `--epochs` can be specified to adjust memory use and training passes. The
+model and validation metrics are saved under `file/models/`. This classifier
+predicts labels only for the candidate voxels exported by `VolumeManager`; it
+does not fill omitted background voxels or produce physical measurements.
 
 ## Configuration and expected files
 
