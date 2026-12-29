@@ -6,13 +6,38 @@ $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $projectRoot = Join-Path $repositoryRoot "ai-decisional-tree"
 $configPath = Join-Path $projectRoot "config\config.ini"
 
-if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-    throw "GitHub CLI (gh) is required. Install it and authenticate with 'gh auth login'."
+$githubToken = $env:GH_TOKEN
+if ([string]::IsNullOrWhiteSpace($githubToken)) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        throw "Set GH_TOKEN or install and authenticate GitHub CLI for local publishing."
+    }
+
+    $githubToken = & gh auth token --hostname github.com
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($githubToken)) {
+        throw "Could not obtain a GitHub token. Authenticate with 'gh auth login' or set GH_TOKEN."
+    }
+    $githubToken = $githubToken.Trim()
 }
 
-gh auth status --hostname github.com
-if ($LASTEXITCODE -ne 0) {
-    throw "GitHub CLI is not authenticated. Run 'gh auth login' and retry."
+$repository = $env:GITHUB_REPOSITORY
+if ([string]::IsNullOrWhiteSpace($repository)) {
+    $remoteUrl = & git -C $repositoryRoot remote get-url origin
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteUrl)) {
+        throw "Could not determine the GitHub repository from the origin remote."
+    }
+    $remoteUrl = $remoteUrl.Trim()
+
+    $repository = $remoteUrl -replace '^.*github\.com[:/]', ''
+    $repository = ($repository -replace '\.git$', '').TrimEnd('/')
+}
+if ($repository -notmatch '^[^/]+/[^/]+$') {
+    throw "Invalid GitHub repository name: $repository"
+}
+
+$apiHeaders = @{
+    Authorization = "Bearer $githubToken"
+    Accept = "application/vnd.github+json"
+    "X-GitHub-Api-Version" = "2022-11-28"
 }
 
 $trainSetting = Select-String -Path $configPath -Pattern '^\s*train voxel segmenter\s*=\s*(.*?)\s*$' |
@@ -68,13 +93,33 @@ $releaseTag = "voxel-segmenter-$timestamp-$shortCommit"
 $releaseTitle = "Voxel segmenter $timestamp ($shortCommit)"
 $releaseNotes = "Voxel segmenter model and validation metrics trained from commit $commit."
 
-Set-Location $repositoryRoot
-gh release create $releaseTag $modelPath $metricsPath `
-    --title $releaseTitle `
-    --notes $releaseNotes `
-    --target $commit
-if ($LASTEXITCODE -ne 0) {
-    throw "Could not create GitHub Release $releaseTag."
+$releaseRequest = @{
+    tag_name = $releaseTag
+    target_commitish = $commit
+    name = $releaseTitle
+    body = $releaseNotes
+    draft = $false
+    prerelease = $false
+} | ConvertTo-Json
+$release = Invoke-RestMethod `
+    -Uri "https://api.github.com/repos/$repository/releases" `
+    -Method Post `
+    -Headers $apiHeaders `
+    -ContentType "application/vnd.github+json" `
+    -Body $releaseRequest
+
+$uploadUrl = $release.upload_url -replace '\{\?name,label\}$', ''
+$ProgressPreference = "SilentlyContinue"
+foreach ($artifactPath in @($modelPath, $metricsPath)) {
+    $assetName = [System.IO.Path]::GetFileName($artifactPath)
+    $assetUrl = "$uploadUrl?name=$([uri]::EscapeDataString($assetName))"
+    Invoke-WebRequest `
+        -Uri $assetUrl `
+        -Method Post `
+        -Headers $apiHeaders `
+        -ContentType "application/octet-stream" `
+        -InFile $artifactPath `
+        -UseBasicParsing | Out-Null
 }
 
 Write-Host "Published model and validation metrics in GitHub Release $releaseTag."

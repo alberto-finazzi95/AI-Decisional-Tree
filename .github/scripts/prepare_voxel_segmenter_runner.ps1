@@ -4,13 +4,8 @@ $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $projectRoot = Join-Path $repositoryRoot "ai-decisional-tree"
 $configPath = Join-Path $projectRoot "config\config.ini"
 
-if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-    throw "GitHub CLI (gh) is required on the self-hosted runner."
-}
-
-gh auth status --hostname github.com
-if ($LASTEXITCODE -ne 0) {
-    throw "GitHub CLI authentication failed. Check the workflow GH_TOKEN."
+if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+    throw "GH_TOKEN is missing; the workflow needs a token to publish the Release."
 }
 
 if ([string]::IsNullOrWhiteSpace($env:VOXEL_DATA_PATH)) {

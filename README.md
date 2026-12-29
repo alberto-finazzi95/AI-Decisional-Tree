@@ -105,11 +105,12 @@ background voxels or produce physical measurements.
 
 To start training remotely from GitHub Actions without uploading the large
 dataset, use the **Train voxel segmenter** workflow. It requires a Windows
-self-hosted runner labelled `voxel-data`, with Python 3.14 and GitHub CLI
-installed. Register the runner under **Settings → Actions → Runners** and add
-the `voxel-data` label. Under **Settings → Secrets and variables → Actions →
-Secrets**, add `VOXEL_DATA_PATH` with the full path to a persistent folder
-containing `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
+self-hosted runner labelled `voxel-data` with Python 3.14. The runner does not
+need GitHub CLI; the workflow uses its GitHub token to publish. Register the
+runner under **Settings → Actions → Runners** and add the `voxel-data` label.
+Under **Settings → Secrets and variables → Actions → Secrets**, add
+`VOXEL_DATA_PATH` with the full path to a persistent folder containing
+`dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
 `test/volumes` Parquets. The workflow links that folder into the checkout,
 reuses the Parquets, then publishes the model and metrics as a Release.
 
