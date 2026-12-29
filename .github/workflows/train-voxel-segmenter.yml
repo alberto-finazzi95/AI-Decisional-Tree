@@ -1,0 +1,99 @@
+name: Train voxel segmenter
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: voxel-segmenter-training
+  cancel-in-progress: false
+
+jobs:
+  train-and-publish:
+    name: Train and publish from persistent local data
+    runs-on: [self-hosted, windows, voxel-data]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VOXEL_DATA_PATH: ${{ vars.VOXEL_DATA_PATH }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Check GitHub CLI
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+              throw "Install GitHub CLI (gh) on the self-hosted runner."
+          }
+          gh version
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+
+      - name: Install locked dependencies
+        run: python -m pip install --require-hashes -r requirements-lock.txt
+
+      - name: Link persistent dataset and verify configuration
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VOXEL_DATA_PATH)) {
+              throw "Set the repository Actions variable VOXEL_DATA_PATH to the persistent dataset folder."
+          }
+
+          $dataPath = (Resolve-Path -LiteralPath $env:VOXEL_DATA_PATH).Path
+          foreach ($relativePath in @(
+              "dataset\summary.csv",
+              "train\volumes",
+              "val\volumes",
+              "test\volumes"
+          )) {
+              if (-not (Test-Path -LiteralPath (Join-Path $dataPath $relativePath))) {
+                  throw "Required dataset path is missing: $(Join-Path $dataPath $relativePath)"
+              }
+          }
+
+          $configPath = Join-Path $env:GITHUB_WORKSPACE "ai-decisional-tree\config\config.ini"
+          $configContent = Get-Content -LiteralPath $configPath -Raw
+          if ($configContent -notmatch '(?im)^\s*import data\s*=\s*False\s*$') {
+              throw "Set 'import data = False' to reuse the persistent Parquet files."
+          }
+          if ($configContent -notmatch '(?im)^\s*train voxel segmenter\s*=\s*True\s*$') {
+              throw "Set 'train voxel segmenter = True' in config.ini."
+          }
+
+          $projectDataPath = Join-Path $env:GITHUB_WORKSPACE "ai-decisional-tree\file"
+          $existingLink = Get-Item -LiteralPath $projectDataPath -Force -ErrorAction SilentlyContinue
+          if ($existingLink) {
+              if ($existingLink.LinkType -ne "Junction") {
+                  throw "Refusing to replace existing path: $projectDataPath"
+              }
+              $resolvedLinkTarget = (Resolve-Path -LiteralPath $existingLink.Target).Path
+              if ($resolvedLinkTarget -ine $dataPath) {
+                  throw "Refusing to replace existing path: $projectDataPath"
+              }
+          } else {
+              New-Item -ItemType Junction -Path $projectDataPath -Target $dataPath | Out-Null
+          }
+
+      - name: Train and publish Release
+        shell: pwsh
+        run: .\.github\scripts\train_and_publish_voxel_segmenter.ps1
+
+      - name: Remove temporary dataset junction
+        if: always()
+        shell: pwsh
+        run: |
+          $projectDataPath = Join-Path $env:GITHUB_WORKSPACE "ai-decisional-tree\file"
+          $existingLink = Get-Item -LiteralPath $projectDataPath -Force -ErrorAction SilentlyContinue
+          if ($existingLink -and $existingLink.LinkType -eq "Junction") {
+              & $env:ComSpec /c rmdir "$projectDataPath"
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Could not remove temporary dataset junction: $projectDataPath"
+              }
+          }

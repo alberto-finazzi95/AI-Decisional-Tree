@@ -85,18 +85,40 @@ the configured dataset when needed. The pipeline now also creates tabular volume
 exports in parquet format for each patient and stores them under the configured
 volume folders.
 
-To train the voxel segmenter from existing Parquet exports and evaluate it on
-the validation split, run:
+Voxel-segmenter training and GitHub Release publishing can be run locally with
+the PowerShell script below. First authenticate the GitHub CLI once with
+`gh auth login`. If the Parquet exports have not been generated yet, set
+`import data = True`; after their first generation, set it to `False` so later
+training runs reuse them. In both cases set `train voxel segmenter = True`.
 
 ```powershell
-python .\ai-decisional-tree\__main__.py --train-segmenter
+.\.github\scripts\train_and_publish_voxel_segmenter.ps1
 ```
 
-Parquet records are streamed in batches (default 65,536 rows); `--batch-size`
-and `--epochs` can be specified to adjust memory use and training passes. The
-model and validation metrics are saved under `file/models/`. This classifier
-predicts labels only for the candidate voxels exported by `VolumeManager`; it
-does not fill omitted background voxels or produce physical measurements.
+The script runs the application, verifies that training produced the model and
+validation metrics under `file/models/`, then creates a uniquely tagged GitHub
+Release and uploads both files. The regular CI workflow continues to run tests
+on pushes without retraining. A Release stores versioned files; it does not host
+a running prediction service. This classifier predicts labels only for
+candidate voxels exported by `VolumeManager`; it does not fill omitted
+background voxels or produce physical measurements.
+
+To start training remotely from GitHub Actions without uploading the large
+dataset, use the **Train voxel segmenter** workflow. It requires a Windows
+self-hosted runner labelled `voxel-data`, with Python 3.14 and GitHub CLI
+installed. Register the runner under **Settings → Actions → Runners** and add
+the `voxel-data` label. Under **Settings → Secrets and variables → Actions →
+Variables**, add `VOXEL_DATA_PATH` with the full path to a persistent folder
+containing `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
+`test/volumes` Parquets. The workflow links that folder into the checkout,
+reuses the Parquets, then publishes the model and metrics as a Release. Keep
+`import data = False` and `train voxel segmenter = True` in `config.ini`.
+
+The workflow is started manually from the repository's **Actions** tab; it does
+not retrain on every push. The runner must be online and its service account
+must be able to read the persistent data folder. Only the model and metrics
+leave that machine. Do not publish the Release publicly unless sharing the
+trained model is permitted for this dataset.
 
 ## Configuration and expected files
 
