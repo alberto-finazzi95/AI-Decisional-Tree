@@ -13,9 +13,15 @@ if ([string]::IsNullOrWhiteSpace($env:VOXEL_PYTHON_PATH)) {
 }
 
 $pythonPath = (Resolve-Path -LiteralPath $env:VOXEL_PYTHON_PATH).Path
-$pythonVersion = & $pythonPath --version
-if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.14(\.|$)') {
-    throw "VOXEL_PYTHON_PATH must point to a working Python 3.14 interpreter; found '$pythonVersion'."
+$pythonOutput = & $pythonPath --version 2>&1
+$pythonExitCode = $LASTEXITCODE
+$pythonVersion = ($pythonOutput | Out-String).Trim()
+if ($pythonExitCode -ne 0 -or $pythonVersion -notmatch 'Python 3\.14(\.|$)') {
+    throw @"
+The runner service account cannot execute the configured Python 3.14 interpreter at '$pythonPath'.
+Grant it access to both the venv and its base Python installation, or run the runner service under an account that can.
+Details: $pythonVersion
+"@
 }
 
 & $pythonPath -m pip --version

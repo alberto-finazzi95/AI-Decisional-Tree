@@ -113,8 +113,11 @@ Under **Settings → Secrets and variables → Actions → Secrets**, add
 checkout: `C:\git\AI-Decisional-Tree\.venv\Scripts\python.exe`) and
 `VOXEL_DATA_PATH` with the full path to a persistent folder containing
 `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
-`test/volumes` Parquets. The runner service account needs read access to these
-paths. The workflow links the input folders into the checkout, reuses the
+`test/volumes` Parquets. The runner service account needs read access to the
+data and execute access to both the venv and its base Python installation. For
+a venv under a user profile, run the runner service under that user account or
+install Python for all users and create a service-accessible venv. The workflow
+links the input folders into the checkout, reuses the
 Parquets and existing venv, then saves the model and metrics in the workspace
 and publishes them as a Release.
 
