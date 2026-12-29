@@ -114,11 +114,14 @@ containing `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
 reuses the Parquets, then publishes the model and metrics as a Release.
 
 Training starts only when a pull request is merged into `main`; closing an
-unmerged pull request does not run the job. Keep `import data = False` and
-`train voxel segmenter = True` in `config.ini`. The runner must be online and
-its service account must be able to read the persistent data folder. Only the
-model and metrics leave that machine. Do not publish the Release publicly
-unless sharing the trained model is permitted for this dataset.
+unmerged pull request does not train or publish. **Run workflow** is also
+available for a preflight-only check of the runner, data path, configuration,
+and temporary junction; it does not train or create a Release. Keep
+`import data = False` and `train voxel segmenter = True` in `config.ini`. The
+runner must be online and its service account must be able to read the
+persistent data folder. Only the model and metrics leave that machine. Do not
+publish the Release publicly unless sharing the trained model is permitted for
+this dataset.
 
 ## Configuration and expected files
 
