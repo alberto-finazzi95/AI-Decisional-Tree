@@ -12,3 +12,5 @@ class FileName(StrEnum):
 
     CONFIG = "config.ini"
     SUMMARY_CSV = "summary.csv"
+    VOXEL_SEGMENTER = "voxel_segmenter.joblib"
+    VOXEL_SEGMENTER_VALIDATION = "voxel_segmenter_validation.json"

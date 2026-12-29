@@ -2,9 +2,14 @@
 @brief Download dataset files, validate summaries, and persist volume tables.
 """
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pandas as pd
+import pyarrow.parquet as pq
 
 import src.common as cm
+import src.common.data_structures as ds
 import src.config_parser as cp
 import src.data.common as dcm
 import src.data.data_loader.exceptions as ex
@@ -27,6 +32,7 @@ class DataLoader(dcm.BaseData):
     """
 
     SUB_FOLDER_PREFIX: str = "00"
+    INVALID_VALUES: str = "unknown"
     TENTATIVES: int = 4
     DATASET_TYPES: tuple[dcm.DatasetType, ...] = (
         dcm.DatasetType.TRAIN,
@@ -95,6 +101,13 @@ class DataLoader(dcm.BaseData):
             dataset_type: dcm.StudyCatalog(summary_df) for dataset_type, summary_df in self._SUMMARIES.items()
         }
 
+    def get_all_study_catalog(self) -> dict[dcm.DatasetType, dcm.StudyCatalog]:
+        """
+        @brief Return the catalog containing all studies.
+        @return: The dict[dcm.DatasetType, dcm.StudyCatalog] produced by this operation.
+        """
+        return self._study_catalogs
+
     def get_study_catalog(self, dataset_type: dcm.DatasetType) -> dcm.StudyCatalog:
         """
         @brief Return the catalog for a dataset split.
@@ -122,6 +135,8 @@ class DataLoader(dcm.BaseData):
         @brief Read the summary CSV and partition its rows by dataset split.
         """
         self._summary_csv_raw: pd.DataFrame = pd.read_csv(self._summary_csv_path)
+        # Replace the unknown vales with NaN to avoid issues with missing values
+        self._summary_csv_raw.replace(self.INVALID_VALUES, pd.NA, inplace=True)
         print(
             f"Summary CSV loaded from {self._summary_csv_raw.shape[0]} rows and {self._summary_csv_raw.shape[1]} columns."
         )
@@ -140,7 +155,7 @@ class DataLoader(dcm.BaseData):
         summary_df: pd.DataFrame = self._SUMMARIES[dataset_type]
         summary_df.loc[summary_df[dcm.Feature.NAME] == file_name, dcm.Feature.PATH] = file_path
 
-    def _get_data_path(self, data_name: str, dataset_type_folder: dcm.DatasetType) -> str:
+    def _get_data_path(self, data_name: str, dataset_type_folder: str | dcm.DatasetType) -> str:
         """
         @brief Compose a study path beneath its dataset-split directory.
         @param data_name: Study directory name.
@@ -163,6 +178,14 @@ class DataLoader(dcm.BaseData):
             dataset_type,
         )
 
+    def _get_matching_subfolders(self, file_path: str) -> list[str]:
+        """Return sorted subfolder names that identify image frames."""
+        return sorted(
+            sub_folder
+            for sub_folder in self._folder_manager.get_subfolders(file_path)
+            if sub_folder.startswith(self.SUB_FOLDER_PREFIX)
+        )
+
     def _adding_subfolders_to_summary(self, dataset_type: dcm.DatasetType, dataset_name: str, file_path: str):
         """
         @brief Store sorted matching frame subfolders and their count in a summary row.
@@ -170,15 +193,8 @@ class DataLoader(dcm.BaseData):
         @param dataset_name: Study name used to locate the row.
         @param file_path: Study directory whose subfolders are inspected.
         """
-        subfolders: list[str] = sorted(
-            [
-                sub_folder
-                for sub_folder in self._folder_manager.get_subfolders(file_path)
-                if sub_folder.startswith(
-                    self.SUB_FOLDER_PREFIX
-                )  # Filter subfolders that start with the specified prefix
-            ]
-        )
+        # Get the matching subfolders and their count
+        subfolders: list[str] = self._get_matching_subfolders(file_path)
         num_subfolders: int = len(subfolders)
         subfolders_str: str = ", ".join(subfolders)
         summary_df: pd.DataFrame = self._SUMMARIES[dataset_type]
@@ -264,3 +280,96 @@ class DataLoader(dcm.BaseData):
         # Store the parquet file in the file system
         df.to_parquet(volume_file_path, compression="snappy", index=False)
         print(f"Volume saved successfully! Rows loaded: {len(df)} -> File: {volume_file_path}")
+
+    @staticmethod
+    def _open_patient_voxel_parquet(patient_id: str, path: Path) -> tuple[pq.ParquetFile, list[str]]:
+        """
+        @brief Open a Parquet file and validate its schema for voxel records.
+        @param patient_id: Study identifier.
+        @param path: Path to the Parquet file.
+        @return: A tuple containing the Parquet file and its column names.
+        """
+        # Validate that the Parquet file exists and can be opened, and check for required columns
+        if not path.is_file():
+            raise ex.MissingVoxelParquetError(patient_id, str(path))
+        # Open the Parquet file and validate its schema
+        try:
+            parquet: pq.ParquetFile = pq.ParquetFile(path)
+        except Exception as error:
+            raise ex.VoxelParquetReadError(patient_id, str(path), "Cannot read voxel Parquet") from error
+        # Validate that the Parquet file contains the required columns for voxel records
+        columns: list[str] = parquet.schema.names
+        missing_columns: set[str] = ds.REQUIRED_COORDINATE_WITH_TARGET_COLUMNS.difference(columns)
+        # If any required columns are missing, raise an error with the patient ID and missing columns
+        if missing_columns:
+            raise ex.VoxelParquetMissingColumnsError(patient_id, missing_columns)
+        return parquet, columns
+
+    @staticmethod
+    def _iter_patient_parquet_batches(
+        patient_id: str,
+        path: Path,
+        parquet: pq.ParquetFile,
+        columns: list[str],
+        batch_size: int,
+    ) -> Iterator[tuple[str, pd.DataFrame]]:
+        """
+        @brief Yield validated batches from one patient Parquet file.
+        @param patient_id: Study identifier.
+        @param path: Path to the Parquet file.
+        @param parquet: Opened Parquet file.
+        @param columns: List of columns to include in each batch.
+        @param batch_size: Maximum number of rows per batch.
+        @return: An iterator of patient ID and voxel-record DataFrame pairs.
+        """
+        try:
+            # Iterate over the batches in the Parquet file
+            for batch in parquet.iter_batches(batch_size=batch_size, columns=columns):
+                # Convert the batch to a pandas DataFrame and validate that it contains no missing values in required columns
+                frame: pd.DataFrame = batch.to_pandas()
+                # Validate that the DataFrame contains no missing values in required columns
+                if frame[ds.REQUIRED_COORDINATE_WITH_TARGET_COLUMNS_LIST].isna().any().any():
+                    raise ex.VoxelParquetNullValuesError(str(path))
+                # Yield the patient ID and the validated DataFrame batch
+                yield patient_id, frame
+        except Exception as error:
+            raise ex.VoxelParquetReadError(patient_id, str(path), "Failed reading voxel Parquet") from error
+
+    def iter_volume_batches(
+        self,
+        dataset_type: dcm.DatasetType,
+        batch_size: int,
+    ) -> Iterator[tuple[str, pd.DataFrame]]:
+        """
+        @brief Yield patient Parquet records in bounded-size batches.
+        @param dataset_type: Dataset split to read.
+        @param batch_size: Maximum number of voxel rows returned per batch.
+        @return: An iterator of patient ID and voxel-record DataFrame pairs.
+        """
+        # Validate the batch size and dataset type
+        if batch_size < 1:
+            raise ex.InvalidVoxelBatchSizeError(batch_size)
+        if dataset_type not in self._SUMMARIES:
+            raise ex.DatasetSummaryNotLoadedError(dataset_type)
+
+        # Iterate over each patient in the summary DataFrame for the specified dataset type
+        summary_df: pd.DataFrame = self._SUMMARIES[dataset_type]
+        expected_columns: list[str] = []
+        # Get the volumes folder for the specified dataset type
+        volumes_folder: str = self.get_volumes_folder(dataset_type)
+
+        # Iterate over each patient ID in the summary DataFrame and yield batches of voxel records
+        for patient_id in summary_df[dcm.Feature.NAME].astype(str):
+            # Compose the path to the patient's Parquet file and open it
+            volume_path_str: str = self._get_patient_volume_path(patient_id, volumes_folder)
+            volume_path: Path = Path(volume_path_str)
+            # Open the Parquet file and validate its schema for voxel records
+            parquet, columns = self._open_patient_voxel_parquet(patient_id, volume_path)
+            # Validate that the columns in the Parquet file match the expected columns for voxel records
+            if not expected_columns:
+                expected_columns = columns
+            # If the columns differ from the expected columns, raise an error with the patient ID and volume path
+            elif columns != expected_columns:
+                raise ex.VoxelParquetSchemaMismatchError(patient_id, volume_path_str)
+            # Yield batches of voxel records from the Parquet file for the patient
+            yield from self._iter_patient_parquet_batches(patient_id, volume_path, parquet, columns, batch_size)

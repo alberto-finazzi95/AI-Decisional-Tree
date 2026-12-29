@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -6,6 +7,7 @@ import pandas as pd
 import src.common as src
 import src.config_parser as cp
 import src.data.common as dcm
+import src.data.common.exceptions as dcm_ex
 import src.data.data_loader as dl
 import src.data.data_loader.exceptions as ex
 from requests.exceptions import SSLError
@@ -144,9 +146,36 @@ class DataLoaderTests(unittest.TestCase):
         """Tests split selection, file metadata enrichment, and catalog construction."""
         summary = pd.DataFrame(
             [
-                {dcm.Feature.NAME: self.TRAIN_STUDY, dcm.Feature.PART: dcm.DatasetType.TRAIN},
-                {dcm.Feature.NAME: self.VALIDATION_STUDY, dcm.Feature.PART: dcm.DatasetType.VALIDATION},
-                {dcm.Feature.NAME: self.TEST_STUDY, dcm.Feature.PART: dcm.DatasetType.TEST},
+                {
+                    dcm.Feature.NAME: self.TRAIN_STUDY,
+                    dcm.Feature.PART: dcm.DatasetType.TRAIN,
+                    dcm.Feature.LETHALITY: False,
+                    dcm.Feature.SEX: "F",
+                    dcm.Feature.AGE: 50,
+                    dcm.Feature.TIME: "0-24",
+                    dcm.Feature.DSA: True,
+                    dcm.Feature.NIHSS: 4,
+                },
+                {
+                    dcm.Feature.NAME: self.VALIDATION_STUDY,
+                    dcm.Feature.PART: dcm.DatasetType.VALIDATION,
+                    dcm.Feature.LETHALITY: False,
+                    dcm.Feature.SEX: "M",
+                    dcm.Feature.AGE: 60,
+                    dcm.Feature.TIME: "0-24",
+                    dcm.Feature.DSA: False,
+                    dcm.Feature.NIHSS: 6,
+                },
+                {
+                    dcm.Feature.NAME: self.TEST_STUDY,
+                    dcm.Feature.PART: dcm.DatasetType.TEST,
+                    dcm.Feature.LETHALITY: True,
+                    dcm.Feature.SEX: "F",
+                    dcm.Feature.AGE: 70,
+                    dcm.Feature.TIME: "0-24",
+                    dcm.Feature.DSA: True,
+                    dcm.Feature.NIHSS: 8,
+                },
             ]
         )
         with patch(self.SUMMARY_READ_CSV, return_value=summary) as read_csv:
@@ -183,6 +212,27 @@ class DataLoaderTests(unittest.TestCase):
             self.SORTED_FRAME_FOLDERS,
         )
 
+    def test_process_data_raises_feature_not_found_for_missing_summary_column(self):
+        """Tests that a missing required summary feature is reported by the catalog."""
+        summary = pd.DataFrame(
+            [
+                {
+                    dcm.Feature.NAME: self.TRAIN_STUDY,
+                    dcm.Feature.PART: dcm.DatasetType.TRAIN,
+                    dcm.Feature.LETHALITY: False,
+                    dcm.Feature.SEX: "F",
+                    dcm.Feature.AGE: 50,
+                    dcm.Feature.TIME: "0-24",
+                    dcm.Feature.NIHSS: 4,
+                }
+            ]
+        )
+
+        with patch(self.SUMMARY_READ_CSV, return_value=summary):
+            with patch.object(self.folder_manager, self.SUBFOLDERS_METHOD, return_value=[]):
+                with self.assertRaisesRegex(dcm_ex.FeatureNotFoundError, "dsa"):
+                    self.loader.process_data()
+
     def test_process_data_raises_for_missing_study_directory(self):
         """Tests that missing study paths are reported with the affected split."""
         summary = pd.DataFrame([{dcm.Feature.NAME: self.MISSING_STUDY, dcm.Feature.PART: dcm.DatasetType.TRAIN}])
@@ -218,3 +268,38 @@ class DataLoaderTests(unittest.TestCase):
             compression="snappy",
             index=False,
         )
+
+    def test_iter_volume_batches_reads_parquet_in_bounded_batches(self):
+        """Verify Parquet voxels stream as patient-tagged batches with spatial columns."""
+        frame = pd.DataFrame(
+            {
+                "metadata_x": [1, 2, 3],
+                "metadata_y": [1, 2, 3],
+                "metadata_z": [1, 2, 3],
+                "pixel_x_0_y_0_z_0": [0.1, 0.2, 0.3],
+                "target_class": [0, 1, 0],
+            }
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            volumes_folder = Path(temp_dir) / "train" / "volumes"
+            volumes_folder.mkdir(parents=True)
+            frame.to_parquet(volumes_folder / f"vol_{self.TRAIN_STUDY}_tabular.parquet", index=False)
+            self.loader._SUMMARIES = {dcm.DatasetType.TRAIN: pd.DataFrame({dcm.Feature.NAME: [self.TRAIN_STUDY]})}
+            with patch.object(self.loader, "get_volumes_folder", return_value=str(volumes_folder)):
+                batches = list(self.loader.iter_volume_batches(dcm.DatasetType.TRAIN, batch_size=2))
+
+        self.assertEqual([patient_id for patient_id, _ in batches], [self.TRAIN_STUDY, self.TRAIN_STUDY])
+        self.assertEqual([len(batch) for _, batch in batches], [2, 1])
+        pd.testing.assert_frame_equal(pd.concat([batch for _, batch in batches], ignore_index=True), frame)
+
+    def test_iter_volume_batches_requires_regenerated_coordinate_exports(self):
+        """Fail with a clear message if source Parquets predate voxel-coordinate columns."""
+        frame = pd.DataFrame({"pixel_feature": [0.1], "target_class": [1]})
+        with tempfile.TemporaryDirectory() as temp_dir:
+            volumes_folder = Path(temp_dir) / "train" / "volumes"
+            volumes_folder.mkdir(parents=True)
+            frame.to_parquet(volumes_folder / f"vol_{self.TRAIN_STUDY}_tabular.parquet", index=False)
+            self.loader._SUMMARIES = {dcm.DatasetType.TRAIN: pd.DataFrame({dcm.Feature.NAME: [self.TRAIN_STUDY]})}
+            with patch.object(self.loader, "get_volumes_folder", return_value=str(volumes_folder)):
+                with self.assertRaisesRegex(ValueError, "regenerate volume exports"):
+                    list(self.loader.iter_volume_batches(dcm.DatasetType.TRAIN, batch_size=2))

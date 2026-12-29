@@ -7,7 +7,8 @@ import pandas as pd
 import scipy.ndimage as ndimg
 from numba import njit
 
-import src.volume_manager.data_structures as ds
+import src.common.data_structures as ds
+import src.volume_manager.exceptions as ex
 
 
 class VolumeManager:
@@ -15,6 +16,7 @@ class VolumeManager:
     """
     @brief Assemble 3D image and mask volumes and derive voxel records.
     """
+
     UNIFORM_FILTER_W: int = 3
     # Cube 3x3x3 of the pixel
     # Range for the neighborhood
@@ -171,14 +173,14 @@ class VolumeManager:
         """
         return len(self._img_list)
 
-    def build(self):
+    def build(self, include_target: bool = True):
         # Rebuild the full 3D volume from the per-slice CT images and masks.
         # This is the compact representation used for all subsequent processing.
         """
-        @brief Assemble the image and mask volumes and extract voxel-level training records.
+        @brief Assemble the image volume and optionally include voxel-level mask labels.
+        @param include_target: Whether to include labels from the known segmentation mask.
         """
-        self._vol_img = np.array(self._img_list)
-        self._vol_msk = np.array(self._msk_list)
+        self.set_target(include_target)
 
         # Store the volume dimensions with axes ordered as (Z, Y, X).
         # These values are used later as metadata and for neighborhood access.
@@ -198,10 +200,8 @@ class VolumeManager:
         x_idx: np.ndarray
         means: np.ndarray
         stds: np.ndarray
-        labels: np.ndarray
-        z_idx, y_idx, x_idx, means, stds, labels = _extract_valid_voxels(
+        z_idx, y_idx, x_idx, means, stds = _extract_valid_voxels(
             self._vol_img,
-            self._vol_msk,
             mean_volume,
             std_volume,
         )
@@ -231,34 +231,53 @@ class VolumeManager:
         # This keeps the output compatible with downstream code while avoiding per-voxel
         # Python object creation.
         data: dict[str, np.ndarray] = {
-            ds.ParamEnum.META_NORM: z_idx.astype(np.float32) / num_slices,
-            ds.ParamEnum.STAT_MEAN_3D: means.astype(np.float32),
-            ds.ParamEnum.STAT_MEAN_STD: stds.astype(np.float32),
-            ds.ParamEnum.TARGET: labels.astype(np.int16),
+            ds.ParamName.META_X: x_idx,
+            ds.ParamName.META_Y: y_idx,
+            ds.ParamName.META_Z: z_idx,
+            ds.ParamName.META_NORM: z_idx.astype(np.float32) / num_slices,
+            ds.ParamName.STAT_MEAN_3D: means.astype(np.float32),
+            ds.ParamName.STAT_MEAN_STD: stds.astype(np.float32),
         }
+        if include_target:
+            data[ds.ParamName.TARGET] = self._vol_msk[z_idx, y_idx, x_idx].astype(np.int16)
 
         for i, (dz, dy, dx) in enumerate(offsets):
-            data[f"pixel_x_{dx}_y_{dy}_z_{dz}"] = neighborhood[:, i]
+            data[ds.pixel_name(dx, dy, dz)] = neighborhood[:, i]
 
         # Convert the columnar representation to row-oriented records in one final pass.
         self._records = pd.DataFrame(data)
+
+    def set_target(self, include_target: bool):
+        """
+        @brief Assemble the image volume and optionally include voxel-level mask labels.
+        Args:
+            include_target: boolean flag indicating whether to include target labels from the mask volume.
+
+        Returns:
+
+        """
+        self._vol_img = np.array(self._img_list)
+        if include_target:
+            self._vol_msk = np.array(self._msk_list)
+            if self._vol_msk.shape != self._vol_img.shape:
+                raise ex.VolumeShapeMismatchError()
+            return
+        self._vol_msk = np.array([])
 
 
 @njit(cache=True)
 def _extract_valid_voxels(
     vol_img: np.ndarray,
-    mask: np.ndarray,
     mean_vol: np.ndarray,
     std_vol: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     @brief Extract valid voxels and their local statistics without a large temporary array.
 
     @param vol_img: Three-dimensional image volume.
-    @param mask: Three-dimensional segmentation mask aligned with the image volume.
     @param mean_vol: Volume of local intensity means.
     @param std_vol: Volume of local intensity standard deviations.
-    @return: Valid voxel coordinates, local means, standard deviations, and mask labels.
+    @return: Valid voxel coordinates, local means, and local standard deviations.
     """
     # Validity condition: keep voxels that are non-zero or have a non-zero neighbor
     # in the previous/next slice. This matches the original semantics while using a
@@ -277,9 +296,8 @@ def _extract_valid_voxels(
     y_idx: np.ndarray = y_valid + 1
     x_idx: np.ndarray = x_valid + 1
 
-    # Read statistics and labels once for the selected voxels.
+    # Read statistics once for the selected voxels.
     means: np.ndarray = mean_vol[z_idx, y_idx, x_idx]
     stds: np.ndarray = std_vol[z_idx, y_idx, x_idx]
-    labels: np.ndarray = mask[z_idx, y_idx, x_idx]
 
-    return z_idx, y_idx, x_idx, means, stds, labels
+    return z_idx, y_idx, x_idx, means, stds

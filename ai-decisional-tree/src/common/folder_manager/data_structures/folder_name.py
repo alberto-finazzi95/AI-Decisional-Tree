@@ -17,3 +17,4 @@ class FolderName(StrEnum):
     IMAGE_FLT = "image filtered"
     VIDEO_FLT = "video filtered"
     VOLUMES = "volumes"
+    MODELS = "models"
