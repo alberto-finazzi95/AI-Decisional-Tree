@@ -26,6 +26,10 @@ jobs:
     name: Train and publish from persistent local data
     # This runner has access to the large Parquet dataset on local storage.
     runs-on: [self-hosted, windows, voxel-data]
+    # Bypass the machine's script policy only for each workflow PowerShell process.
+    defaults:
+      run:
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -File {0}
     env:
       GH_TOKEN: ${{ github.token }}
       # Stored as a repository secret; the data itself remains on the runner.
@@ -53,20 +57,16 @@ jobs:
       # Skip dependency installation for manual preflight-only runs.
       - name: Install locked dependencies
         if: github.event_name == 'pull_request_target'
-        shell: powershell
         run: python -m pip install --require-hashes -r requirements-lock.txt
 
       - name: Prepare runner and link persistent dataset
-        shell: powershell
         run: .\.github\scripts\prepare_voxel_segmenter_runner.ps1
 
       - name: Train and publish Release
         if: github.event_name == 'pull_request_target'
-        shell: powershell
         run: .\.github\scripts\train_and_publish_voxel_segmenter.ps1
 
       # Remove the junction even if setup or training fails.
       - name: Remove temporary dataset junction
         if: always()
-        shell: powershell
         run: .\.github\scripts\remove_voxel_segmenter_dataset_link.ps1
