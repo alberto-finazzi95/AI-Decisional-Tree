@@ -5,7 +5,7 @@ on:
   pull_request_target:
     types: [closed]
     branches: [main]
-  # Manual runs validate the runner and dataset without training or publishing.
+  # Allow an operator to start the full training and publishing pipeline manually.
   workflow_dispatch:
 
 # Creating a GitHub Release requires write access to repository contents.
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   train-and-publish:
-    # Ignore unmerged PR closures; manual dispatches are limited to preflight steps.
+    # Ignore unmerged PR closures; merged PRs and manual runs execute the pipeline.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true)
@@ -47,23 +47,19 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        if: github.event_name == 'pull_request_target'
         uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements-lock.txt
 
-      # Skip dependency installation for manual preflight-only runs.
       - name: Install locked dependencies
-        if: github.event_name == 'pull_request_target'
         run: python -m pip install --require-hashes -r requirements-lock.txt
 
       - name: Prepare runner and link persistent dataset
         run: .\.github\scripts\prepare_voxel_segmenter_runner.ps1
 
       - name: Train and publish Release
-        if: github.event_name == 'pull_request_target'
         run: .\.github\scripts\train_and_publish_voxel_segmenter.ps1
 
       # Remove the junction even if setup or training fails.
