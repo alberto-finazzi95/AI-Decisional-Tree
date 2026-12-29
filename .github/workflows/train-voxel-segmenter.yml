@@ -34,6 +34,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       # Stored as a repository secret; the data itself remains on the runner.
       VOXEL_DATA_PATH: ${{ secrets.VOXEL_DATA_PATH }}
+      # Let PowerShell child processes used by actions/setup-python run scripts for this job only.
+      PSExecutionPolicyPreference: Bypass
     steps:
       - name: Check out merged commit
         if: github.event_name == 'pull_request_target'
