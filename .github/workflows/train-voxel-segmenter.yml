@@ -48,11 +48,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v5
 
-      - name: Install locked dependencies
-        run: '& $env:VOXEL_PYTHON_PATH -m pip install --require-hashes -r requirements-lock.txt'
-
       - name: Prepare runner and link persistent dataset
         run: .\.github\scripts\prepare_voxel_segmenter_runner.ps1
+
+      - name: Verify venv dependencies
+        run: python -m pip check
 
       - name: Train and publish Release
         run: .\.github\scripts\train_and_publish_voxel_segmenter.ps1
