@@ -108,11 +108,16 @@ dataset, use the **Train voxel segmenter** workflow. It requires a Windows
 self-hosted runner labelled `voxel-data` with Python 3.14. The runner does not
 need GitHub CLI; the workflow uses its GitHub token to publish. Register the
 runner under **Settings → Actions → Runners** and add the `voxel-data` label.
-Under **Settings → Secrets and variables → Actions → Secrets**, add
+Under **Settings → Secrets and variables → Actions → Variables**, add
+`VOXEL_PYTHON_PATH` with the full path to the venv's `python.exe` (for this
+checkout: `C:\git\AI-Decisional-Tree\.venv\Scripts\python.exe`). The runner
+service account must be able to access the venv. Under **Secrets**, add
 `VOXEL_DATA_PATH` with the full path to a persistent folder containing
 `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
-`test/volumes` Parquets. The workflow links that folder into the checkout,
-reuses the Parquets, then publishes the model and metrics as a Release.
+`test/volumes` Parquets. The runner service account needs read access to these
+paths. The workflow links the input folders into the checkout, reuses the
+Parquets and existing venv, then saves the model and metrics in the workspace
+and publishes them as a Release.
 
 Training starts when a pull request is merged into `main` or when an operator
 selects **Run workflow** in Actions; closing an unmerged pull request does not

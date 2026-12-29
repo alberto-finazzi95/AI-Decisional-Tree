@@ -8,6 +8,24 @@ if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
     throw "GH_TOKEN is missing; the workflow needs a token to publish the Release."
 }
 
+if ([string]::IsNullOrWhiteSpace($env:VOXEL_PYTHON_PATH)) {
+    throw "Set the repository Actions variable VOXEL_PYTHON_PATH to the venv's python.exe."
+}
+
+$pythonPath = (Resolve-Path -LiteralPath $env:VOXEL_PYTHON_PATH).Path
+$pythonVersion = & $pythonPath --version
+if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.14(\.|$)') {
+    throw "VOXEL_PYTHON_PATH must point to a working Python 3.14 interpreter; found '$pythonVersion'."
+}
+
+& $pythonPath -m pip --version
+if ($LASTEXITCODE -ne 0) {
+    throw "The configured Python environment does not have pip installed."
+}
+
+$pythonDirectory = Split-Path -Parent $pythonPath
+Add-Content -Path $env:GITHUB_PATH -Value $pythonDirectory -Encoding ASCII
+
 if ([string]::IsNullOrWhiteSpace($env:VOXEL_DATA_PATH)) {
     throw "Set the repository Actions variable VOXEL_DATA_PATH to the persistent dataset folder."
 }
@@ -47,5 +65,11 @@ if (Test-Path -LiteralPath $projectDataPath) {
     throw "Refusing to replace existing path: $projectDataPath"
 }
 
-New-Item -ItemType Junction -Path $projectDataPath -Target $dataPath | Out-Null
+New-Item -ItemType Directory -Path $projectDataPath | Out-Null
 Add-Content -Path $env:GITHUB_ENV -Value "VOXEL_DATA_JUNCTION_CREATED=true" -Encoding ASCII
+
+foreach ($directoryName in @("dataset", "train", "val", "test")) {
+    $linkPath = Join-Path $projectDataPath $directoryName
+    $targetPath = Join-Path $dataPath $directoryName
+    New-Item -ItemType Junction -Path $linkPath -Target $targetPath | Out-Null
+}
