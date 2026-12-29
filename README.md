@@ -108,17 +108,17 @@ dataset, use the **Train voxel segmenter** workflow. It requires a Windows
 self-hosted runner labelled `voxel-data`, with Python 3.14 and GitHub CLI
 installed. Register the runner under **Settings → Actions → Runners** and add
 the `voxel-data` label. Under **Settings → Secrets and variables → Actions →
-Variables**, add `VOXEL_DATA_PATH` with the full path to a persistent folder
+Secrets**, add `VOXEL_DATA_PATH` with the full path to a persistent folder
 containing `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
 `test/volumes` Parquets. The workflow links that folder into the checkout,
-reuses the Parquets, then publishes the model and metrics as a Release. Keep
-`import data = False` and `train voxel segmenter = True` in `config.ini`.
+reuses the Parquets, then publishes the model and metrics as a Release.
 
-The workflow is started manually from the repository's **Actions** tab; it does
-not retrain on every push. The runner must be online and its service account
-must be able to read the persistent data folder. Only the model and metrics
-leave that machine. Do not publish the Release publicly unless sharing the
-trained model is permitted for this dataset.
+Training starts only when a pull request is merged into `main`; closing an
+unmerged pull request does not run the job. Keep `import data = False` and
+`train voxel segmenter = True` in `config.ini`. The runner must be online and
+its service account must be able to read the persistent data folder. Only the
+model and metrics leave that machine. Do not publish the Release publicly
+unless sharing the trained model is permitted for this dataset.
 
 ## Configuration and expected files
 
