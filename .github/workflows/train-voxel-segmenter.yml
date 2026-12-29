@@ -35,7 +35,7 @@ jobs:
       # Stored as a repository secret; the data itself remains on the runner.
       VOXEL_DATA_PATH: ${{ secrets.VOXEL_DATA_PATH }}
       # Use the preinstalled venv accessible to the self-hosted runner service.
-      VOXEL_PYTHON_PATH: ${{ vars.VOXEL_PYTHON_PATH }}
+      VOXEL_PYTHON_PATH: ${{ secrets.VOXEL_PYTHON_PATH }}
     steps:
       - name: Check out merged commit
         if: github.event_name == 'pull_request_target'

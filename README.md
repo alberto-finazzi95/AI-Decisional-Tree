@@ -108,10 +108,9 @@ dataset, use the **Train voxel segmenter** workflow. It requires a Windows
 self-hosted runner labelled `voxel-data` with Python 3.14. The runner does not
 need GitHub CLI; the workflow uses its GitHub token to publish. Register the
 runner under **Settings → Actions → Runners** and add the `voxel-data` label.
-Under **Settings → Secrets and variables → Actions → Variables**, add
+Under **Settings → Secrets and variables → Actions → Secrets**, add
 `VOXEL_PYTHON_PATH` with the full path to the venv's `python.exe` (for this
-checkout: `C:\git\AI-Decisional-Tree\.venv\Scripts\python.exe`). The runner
-service account must be able to access the venv. Under **Secrets**, add
+checkout: `C:\git\AI-Decisional-Tree\.venv\Scripts\python.exe`) and
 `VOXEL_DATA_PATH` with the full path to a persistent folder containing
 `dataset/summary.csv` and the `train/volumes`, `val/volumes`, and
 `test/volumes` Parquets. The runner service account needs read access to these
